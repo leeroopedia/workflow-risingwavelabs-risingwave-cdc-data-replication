@@ -1,0 +1,84 @@
+# CDC Data Replication Pipeline Configuration
+# =============================================
+# This file defines the default configuration for the CDC replication pipeline.
+# Override values via environment variables or command-line arguments.
+
+# RisingWave connection settings
+risingwave:
+  host: "localhost"
+  port: 4566
+  database: "dev"
+  user: "root"
+
+# Source database configurations
+# Uncomment and configure the source(s) you want to replicate from.
+sources:
+  mysql:
+    enabled: false
+    hostname: "mysql"
+    port: 3306
+    username: "root"
+    password: "123456"
+    database: "mydb"
+    # server.id must be unique across all MySQL CDC sources
+    server_id: 2
+    tables:
+      - name: "orders"
+        primary_key: ["order_id"]
+      - name: "lineitem"
+        primary_key: ["l_orderkey", "l_linenumber"]
+
+  postgres:
+    enabled: false
+    hostname: "postgres"
+    port: 5432
+    username: "myuser"
+    password: "123456"
+    database: "mydb"
+    schema: "public"
+    tables:
+      - name: "person"
+        primary_key: ["id"]
+        slot_name: "person"
+      - name: "orders"
+        primary_key: ["o_orderkey"]
+        slot_name: "orders"
+
+  mongodb:
+    enabled: false
+    url: "mongodb://mongodb:27017/?replicaSet=rs0"
+    collection: "random_data.*"
+
+# Transformation definitions (materialized views)
+transformations:
+  - name: "city_population"
+    source_table: "person"
+    sql: |
+      SELECT city, COUNT(*) AS population
+      FROM person
+      GROUP BY city
+
+  - name: "lineitem_count"
+    source_table: "lineitem_rw"
+    sql: |
+      SELECT COUNT(*) AS cnt
+      FROM lineitem_rw
+
+# Sink configurations (optional downstream delivery)
+sinks:
+  kafka:
+    enabled: false
+    bootstrap_server: "message_queue:29092"
+    topic: "cdc_output"
+    format: "DEBEZIUM"
+    encode: "JSON"
+
+  jdbc:
+    enabled: false
+    jdbc_url: "jdbc:postgresql://downstream-db:5432/analytics"
+    table_name: "replicated_data"
+
+# Docker deployment settings
+docker:
+  risingwave_image: "risingwavelabs/risingwave:v2.7.1"
+  compose_profile: "default"

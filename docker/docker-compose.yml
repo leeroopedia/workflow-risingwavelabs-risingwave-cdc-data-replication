@@ -1,0 +1,96 @@
+version: "3.8"
+
+x-risingwave-image: &risingwave-image
+  image: ${RW_IMAGE:-risingwavelabs/risingwave:v2.7.1}
+
+services:
+  # ---------- RisingWave standalone ----------
+  risingwave-standalone:
+    <<: *risingwave-image
+    command: "standalone --meta-opts \"--listen-addr 0.0.0.0:5690 --advertise-addr 0.0.0.0:5690 --dashboard-host 0.0.0.0:5691 --prometheus-host 0.0.0.0:1250 --connector-rpc-endpoint 0.0.0.0:50051 --backend sql --sql-endpoint postgres://postgres:postgres@postgres-0:5432/metadata --state-store hummock+minio://hummockadmin:hummockadmin@minio-0:9301/hummock001\" --compute-opts \"--listen-addr 0.0.0.0:5688 --prometheus-listener-addr 0.0.0.0:1222 --advertise-addr 0.0.0.0:5688 --async-stack-trace verbose --parallelism 4 --total-memory-bytes 8589934592 --role both --meta-address http://0.0.0.0:5690\" --frontend-opts \"--listen-addr 0.0.0.0:4566 --advertise-addr 0.0.0.0:4566 --prometheus-listener-addr 0.0.0.0:2222 --health-check-listener-addr 0.0.0.0:6786 --meta-addr http://0.0.0.0:5690\" --compactor-opts \"--listen-addr 0.0.0.0:6660 --prometheus-listener-addr 0.0.0.0:1260 --advertise-addr 0.0.0.0:6660 --meta-address http://0.0.0.0:5690\""
+    ports:
+      - "4566:4566"   # Frontend (PostgreSQL wire protocol)
+      - "5690:5690"   # Meta service
+      - "5691:5691"   # Dashboard
+    depends_on:
+      postgres-0:
+        condition: service_healthy
+      minio-0:
+        condition: service_started
+    volumes:
+      - risingwave-data:/root/.risingwave
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/4566'"]
+      interval: 2s
+      timeout: 5s
+      retries: 12
+    restart: on-failure
+    deploy:
+      resources:
+        limits:
+          memory: 12G
+        reservations:
+          memory: 12G
+
+  # ---------- Metadata store ----------
+  postgres-0:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_USER: postgres
+      POSTGRES_DB: metadata
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    ports:
+      - "8432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 5
+
+  # ---------- Object storage ----------
+  minio-0:
+    image: quay.io/minio/minio:latest
+    entrypoint: >
+      /bin/sh -c "
+      /usr/bin/docker-entrypoint.sh minio server /data --address 0.0.0.0:9301 --console-address 0.0.0.0:9400
+      "
+    environment:
+      MINIO_ROOT_USER: hummockadmin
+      MINIO_ROOT_PASSWORD: hummockadmin
+    ports:
+      - "9301:9301"
+      - "9400:9400"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/9301'"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------- Message queue (Redpanda / Kafka-compatible) ----------
+  message_queue:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.1.1
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=1G
+      - --overprovisioned
+      - --node-id=0
+      - --kafka-addr=PLAINTEXT://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://message_queue:29092,OUTSIDE://localhost:9092
+    ports:
+      - "29092:29092"
+      - "9092:9092"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+
+volumes:
+  risingwave-data:
+  postgres-data:
+  minio-data:
+  redpanda-data:

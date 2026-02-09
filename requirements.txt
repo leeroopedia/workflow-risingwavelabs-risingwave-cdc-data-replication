@@ -1,0 +1,4 @@
+psycopg2-binary>=2.9.9
+PyYAML>=6.0.1
+mysql-connector-python>=8.3.0
+pymongo>=4.6.0
